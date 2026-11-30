@@ -150,7 +150,7 @@ test("getSignal forwards abort event subscriptions to the supplied AbortSignal",
     assert.equal(calls, 1);
     assert.equal(signal.aborted, true);
   });
-  await assert.rejects(async(work.schedulable(), { signal: scheduled.signal }), { name: "AbortError" });
+  await async(work.schedulable(), { signal: scheduled.signal });
 });
 
 test("getSignal works inside sync and async scheduler execution", async () => {

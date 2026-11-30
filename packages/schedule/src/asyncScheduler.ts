@@ -7,6 +7,7 @@ import {
 import { isSchedulableFunction } from "./isSchedulableFunction.ts";
 import type { Command } from "./commands.ts";
 import { ScheduleController } from "./scheduleController.ts";
+import { SingleCommand } from "./singleCommand.ts";
 import type { SchedulableIterable, ScheduleSignal } from "./types.ts";
 
 interface AsyncOptions<EmittedValue> {
@@ -118,6 +119,7 @@ async function executeIterableAsync<T, EmittedValue>(
   const parents: SchedulableIterable<unknown, EmittedValue>[] = [];
   let iterator: SchedulableIterable<unknown, EmittedValue> =
     iterable[Symbol.iterator]();
+  const rootCommand = iterator instanceof SingleCommand ? iterator : undefined;
   let nextArg: unknown;
   let throwing = false;
   let checkDeadlineBeforeResume = false;
@@ -200,10 +202,13 @@ async function executeIterableAsync<T, EmittedValue>(
             const child = getSchedulableImplementation<EmittedValue>(fn)
               .apply(thisArg, args)
               [Symbol.iterator]();
-            parents.push(iterator);
+            // A standalone execute command has no user code to resume.
+            if (iterator === rootCommand) rootCommand.next();
+            else parents.push(iterator);
             iterator = child;
           } else {
             nextArg = fn.apply(thisArg, args);
+            if (iterator === rootCommand) return rootCommand.next(nextArg) as { value: T };
           }
           continue;
         }

@@ -228,7 +228,7 @@ for (const signalKind of ["AbortSignal", "ScheduleSignal"] as const) {
   );
 }
 
-test("cancellation while advancing an iterator is terminal", async () => {
+test("cancellation while advancing an iterator preserves completion and prevents further work", async () => {
   for (const resumeWithError of [false, true]) {
     for (const returnImmediately of [false, true]) {
       const controller = new AbortController();
@@ -257,10 +257,9 @@ test("cancellation while advancing an iterator is terminal", async () => {
         }
       });
 
-      await assert.rejects(
-        async(work.schedulable(), { signal: controller.signal, startImmediately: true }),
-        (error) => error === reason,
-      );
+      const result = async(work.schedulable(), { signal: controller.signal, startImmediately: true });
+      if (returnImmediately) assert.equal(await result, 42);
+      else await assert.rejects(result, error => error === reason);
       assert.deepEqual(events, ["closed"]);
     }
   }

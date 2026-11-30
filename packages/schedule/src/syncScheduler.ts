@@ -6,6 +6,7 @@ import {
   subscribeToAbort,
 } from "./internal.ts";
 import { isSchedulableFunction } from "./isSchedulableFunction.ts";
+import { SingleCommand } from "./singleCommand.ts";
 
 class SyncRun {
   private readonly controller = new AbortController();
@@ -57,6 +58,7 @@ function drive<T, EmittedValue>(
   onValue?: (value: EmittedValue) => void,
 ): T {
   const iterator = iterable[Symbol.iterator]();
+  const rootCommand = iterator instanceof SingleCommand ? iterator : undefined;
   let nextArg: unknown;
   let throwing = false;
   do {
@@ -68,9 +70,7 @@ function drive<T, EmittedValue>(
         run.signal.throwIfAborted();
       }
     }
-    const result = throwing
-      ? iterator.throw(nextArg)
-      : iterator.next(nextArg);
+    const result = throwing ? iterator.throw(nextArg) : iterator.next(nextArg);
     throwing = false;
     nextArg = undefined;
     if (result.done) {
@@ -108,6 +108,7 @@ function drive<T, EmittedValue>(
                 onValue,
               )
             : fn.apply(thisArg, args);
+          if (rootCommand) return rootCommand.next(nextArg as T).value as T;
           break;
         }
         case "syncAware": {

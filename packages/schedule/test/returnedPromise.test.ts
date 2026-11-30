@@ -38,19 +38,24 @@ test("cancellation observes discarded child results and delivers completed root 
           if (late) gate.reject(new Error("late child failure"));
         }
       }
-      const source = new AbortController();
-      const gate = Promise.withResolvers();
-      function* root() {
-        yield* commands.abortOn(source.signal);
-        source.abort();
-        return gate.promise;
+      for (const entry of ["generator", "schedulable", "execute"]) {
+        const source = new AbortController();
+        const gate = Promise.withResolvers();
+        function* root() {
+          yield* commands.abortOn(source.signal);
+          source.abort();
+          return gate.promise;
+        }
+        const fn = makeSchedulable(root);
+        const iterable = entry === "generator" ? root()
+          : entry === "schedulable" ? fn.schedulable() : commands.execute(fn)();
+        const returned = run(iterable, { startImmediately: true });
+        if (run === sync) assert.equal(returned, gate.promise);
+        const failure = new Error("root failure");
+        const rejection = assert.rejects(returned, error => error === failure);
+        gate.reject(failure);
+        await rejection;
       }
-      const returned = run(root(), { startImmediately: true });
-      if (run === sync) assert.equal(returned, gate.promise);
-      const failure = new Error("root failure");
-      const rejection = assert.rejects(returned, error => error === failure);
-      gate.reject(failure);
-      await rejection;
     }
     await new Promise(resolve => setImmediate(resolve));
   `], { encoding: "utf8", timeout: 10_000 });
