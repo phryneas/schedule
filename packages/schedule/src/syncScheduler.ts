@@ -2,6 +2,7 @@ import type { SchedulableIterable, ScheduleSignal } from "./types.ts";
 import {
   disposeAbortSubscriptions,
   getSchedulableImplementation,
+  observeRejection,
   subscribeToAbort,
 } from "./internal.ts";
 import { isSchedulableFunction } from "./isSchedulableFunction.ts";
@@ -60,6 +61,7 @@ function drive<T, EmittedValue>(
   let throwing = false;
   do {
     if (run.aborted) {
+      if (!throwing) observeRejection(nextArg);
       try {
         while (!iterator.return(undefined as T).done) {}
       } finally {

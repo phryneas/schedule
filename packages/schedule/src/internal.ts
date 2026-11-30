@@ -1,6 +1,20 @@
 import type { SchedulableIterable } from "./types.ts";
+import { noop } from "./noop.ts";
 
 export const schedulableImplementationSymbol = Symbol();
+
+export function observeRejection(value: unknown): void {
+  if (
+    (typeof value !== "object" || value === null) &&
+    typeof value !== "function"
+  )
+    return;
+  if (!("then" in value)) return;
+  const then = value.then;
+  if (typeof then === "function") {
+    then.call(value, noop, noop);
+  }
+}
 
 type AbortTarget = Pick<AbortController, "abort">;
 const abortSubscriptions = new WeakMap<AbortTarget, Set<Disposable>>();

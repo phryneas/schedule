@@ -3,6 +3,60 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { async, commands, ScheduleController } from "../src/index.ts";
 
+test("cancellation observes discarded child results and delivers completed root results", () => {
+  const runtime = new URL("../src/index.ts", import.meta.url).href;
+  const result = spawnSync(process.execPath, [
+    "--unhandled-rejections=strict", "--input-type=module", "--eval", `
+    import assert from "node:assert/strict";
+    import { async as scheduled, commands, makeSchedulable, sync } from ${JSON.stringify(runtime)};
+    for (const run of [sync, scheduled]) {
+      for (const kind of ["child", "callback"]) {
+        for (const late of [false, true]) {
+          const source = new AbortController();
+          const reason = new Error("run cancelled");
+          const gate = Promise.withResolvers();
+          let closed = false;
+          function operation() {
+            source.abort(reason);
+            if (!late) gate.reject(new Error("child failed"));
+            return gate.promise;
+          }
+          const child = kind === "callback" ? operation : makeSchedulable(function* () {
+            return operation();
+          });
+          function* parent() {
+            try {
+              yield* commands.abortOn(source.signal);
+              yield* commands.execute(child)();
+              assert.fail("parent resumed");
+            } finally {
+              closed = true;
+            }
+          }
+          await assert.rejects(async () => run(parent()), error => error === reason);
+          assert.ok(closed);
+          if (late) gate.reject(new Error("late child failure"));
+        }
+      }
+      const source = new AbortController();
+      const gate = Promise.withResolvers();
+      function* root() {
+        yield* commands.abortOn(source.signal);
+        source.abort();
+        return gate.promise;
+      }
+      const returned = run(root(), { startImmediately: true });
+      if (run === sync) assert.equal(returned, gate.promise);
+      const failure = new Error("root failure");
+      const rejection = assert.rejects(returned, error => error === failure);
+      gate.reject(failure);
+      await rejection;
+    }
+    await new Promise(resolve => setImmediate(resolve));
+  `], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(result.status, 0, result.stderr || String(result.error));
+});
+
 test("returned promises and thenables survive scheduling waits without unhandled rejections or identity changes", () => {
   const runtime = new URL("../src/index.ts", import.meta.url).href;
   const result = spawnSync(process.execPath, [

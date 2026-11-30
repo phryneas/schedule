@@ -46,6 +46,7 @@ test("delegated shouldYield throws the local reason during abort dispatch before
       catch (error) { observed = error; }
     }, { once: true });
     source.abort(reason);
+    yield* yieldNow;
   }
   await assert.rejects(async(work(), { signal: parent.signal, startImmediately: true }), error => error === reason);
   assert.equal(observed, reason);

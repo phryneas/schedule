@@ -1,13 +1,13 @@
 import {
   disposeAbortSubscriptions,
   getSchedulableImplementation,
+  observeRejection,
   subscribeToAbort,
 } from "./internal.ts";
 import { isSchedulableFunction } from "./isSchedulableFunction.ts";
 import type { Command } from "./commands.ts";
 import { ScheduleController } from "./scheduleController.ts";
 import type { SchedulableIterable, ScheduleSignal } from "./types.ts";
-import { noop } from "./noop.ts";
 
 interface AsyncOptions<EmittedValue> {
   signal?: AbortSignal | ScheduleSignal;
@@ -122,20 +122,25 @@ async function executeIterableAsync<T, EmittedValue>(
   let throwing = false;
   let checkDeadlineBeforeResume = false;
   do {
-    if (scheduleSignal.aborted) closeAbortedFrames();
+    let unobservedResult = throwing ? undefined : nextArg;
     try {
-      if (checkDeadlineBeforeResume && scheduleSignal.shouldYield) {
-        if (!throwing) observeRejection(nextArg);
+      if (checkDeadlineBeforeResume && !scheduleSignal.aborted && scheduleSignal.shouldYield) {
+        if (unobservedResult !== undefined) {
+          unobservedResult = undefined;
+          observeRejection(nextArg);
+        }
         await controller.waitForSchedule();
-        if (scheduleSignal.aborted) closeAbortedFrames();
-        scheduleSignal.bump();
+        if (!scheduleSignal.aborted) scheduleSignal.bump();
       }
     } catch (error) {
       nextArg = error;
       throwing = true;
     }
     checkDeadlineBeforeResume = false;
-    if (scheduleSignal.aborted) closeAbortedFrames();
+    if (scheduleSignal.aborted) {
+      if (unobservedResult !== undefined) observeRejection(unobservedResult);
+      closeAbortedFrames();
+    }
     let result: IteratorResult<Command<EmittedValue>, unknown>;
     try {
       result = throwing ? iterator.throw(nextArg) : iterator.next(nextArg);
@@ -148,7 +153,6 @@ async function executeIterableAsync<T, EmittedValue>(
       checkDeadlineBeforeResume = true;
       continue;
     }
-    if (scheduleSignal.aborted) closeAbortedFrames();
     throwing = false;
     nextArg = undefined;
     if (result.done) {
@@ -160,6 +164,7 @@ async function executeIterableAsync<T, EmittedValue>(
       checkDeadlineBeforeResume = true;
       continue;
     }
+    if (scheduleSignal.aborted) closeAbortedFrames();
     try {
       checkDeadlineBeforeResume =
         result.value.kind === "execute" || result.value.kind === "syncAware";
@@ -226,19 +231,5 @@ async function executeIterableAsync<T, EmittedValue>(
       }
     }
     return scheduleSignal.throwIfAborted();
-  }
-}
-
-/** Observe returned promises and thenables before delaying delivery to the caller. */
-function observeRejection(value: unknown): void {
-  if (
-    (typeof value !== "object" || value === null) &&
-    typeof value !== "function"
-  )
-    return;
-  if (!("then" in value)) return;
-  const then = value.then;
-  if (typeof then === "function") {
-    then.call(value, noop, noop);
   }
 }
