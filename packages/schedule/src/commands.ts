@@ -17,6 +17,7 @@ interface ToSchedulable extends TypeFunction {
 
 export type Command<EmittedValue = never> =
   | { kind: "getSignal" }
+  | { kind: "abortOn"; signal: AbortSignal }
   | { kind: "yield" }
   | { kind: "emit"; value: EmittedValue }
   | {
@@ -39,6 +40,10 @@ export const yieldNow: SchedulableIterable<void> = new ReusableCommand<void>(
 );
 export const getSignal: SchedulableIterable<ScheduleSignal> =
   new ReusableCommand<ScheduleSignal>({ kind: "getSignal" });
+
+export function abortOn(signal: AbortSignal): SchedulableIterable<Disposable> {
+  return new SingleCommand({ kind: "abortOn", signal });
+}
 
 export function emit<EmittedValue>(value: EmittedValue): SchedulableIterable<void, EmittedValue> {
   return new SingleCommand<void, EmittedValue>({ kind: "emit", value });

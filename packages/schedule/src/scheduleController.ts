@@ -4,7 +4,14 @@ function defaultGetNextTime(): number {
   return performance.now();
 }
 
+// Store the owning controller on the signal so every signal can use the same shouldYield getter.
+const signalController = Symbol("scheduleController");
+
 export class ScheduleController extends AbortController {
+  private static readShouldYield(this: { [signalController]: ScheduleController }): boolean {
+    return this[signalController].shouldYield;
+  }
+
   private readonly scheduleSignal: ScheduleSignal;
   private nextYield: number;
   private detachParent: (() => void) | undefined;
@@ -20,7 +27,8 @@ export class ScheduleController extends AbortController {
     this.getNextTime = getNextTime;
     this.nextYield = this.getNextTime() + 16;
     this.scheduleSignal = Object.defineProperties(nativeSignal, {
-      shouldYield: { configurable: true, get: () => controller.shouldYield },
+      [signalController]: { value: controller },
+      shouldYield: { configurable: true, get: ScheduleController.readShouldYield },
       bump: { configurable: true, value: () => controller.bump() },
       schedule: {
         configurable: true,

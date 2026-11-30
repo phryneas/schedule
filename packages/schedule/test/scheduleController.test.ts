@@ -66,7 +66,7 @@ test("scheduler forwards initial entry and every scheduling boundary to subclass
   const controller = new CustomController();
   const events: string[] = [];
   function* work() {
-    assert.equal(yield* getSignal, controller.signal);
+    assert.notEqual(yield* getSignal, controller.signal);
     events.push("entered");
     yield* yieldNow;
     controller.expired = true;
@@ -111,9 +111,10 @@ test("internal controllers detach after success and failure", async () => {
 test("caller-owned controllers stay connected after the scheduler finishes", async () => {
   const parent = new AbortController();
   const controller = new ScheduleController({ signal: parent.signal });
-  assert.equal(await async(getSignal, { signal: controller.signal }), controller.signal);
+  const completed = await async(getSignal, { signal: controller.signal });
   parent.abort("after completion");
   assert.equal(controller.signal.reason, "after completion");
+  assert.equal(completed.aborted, false);
 });
 
 test("synchronous execution uses an AbortSignal and never requests a yield", () => {

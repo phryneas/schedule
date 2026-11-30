@@ -46,6 +46,21 @@ a promise of the awaited result. Create a fresh iterable for each execution.
 The `.schedulable(...args)` shortcut creates a command that defers the underlying
 function's execution until the scheduler runs it.
 
+Use `commands.abortOn` to cancel the current run and its nested work if an
+external signal aborts within the scope. Each run has its own signal, including when
+multiple async runs use the same parent scheduling signal.
+
+```ts
+using resource = acquireResource();
+using cancellation = yield* commands.abortOn(resource.signal);
+yield* processResource.schedulable(resource);
+```
+
+An already-aborted signal cancels the run immediately. On scope exit,
+`cancellation` unsubscribes before `resource` disposes and aborts its signal.
+If you omit `using`, the scheduler removes the subscription when the run
+completes, throws, or is cancelled.
+
 ## Custom scheduling
 
 Subclass `ScheduleController` to customize when work yields and how it resumes.

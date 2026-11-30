@@ -60,8 +60,9 @@ test("overlapping asynchronous runs retain their own signals across yields", asy
     return before;
   });
   const results = await Promise.all(signals.map(signal => async(work.schedulable(), { signal })));
+  assert.equal(new Set(results).size, signals.length);
   signals.forEach((signal, i) => {
-    assert.equal(results[i], signal);
+    assert.notEqual(results[i], signal);
     assert.equal(controllers[i]!.bumps, 4);
   });
 });

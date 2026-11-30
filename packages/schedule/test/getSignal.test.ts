@@ -4,7 +4,7 @@ import test from "node:test";
 import { async, getSignal, makeSchedulable, sync, syncAware } from "../src/index.ts";
 import type { SchedulableIterable, ScheduleSignal } from "../src/types.ts";
 
-test("getSignal preserves the supplied signal across repeated acquisitions", async () => {
+test("getSignal preserves the run's signal across repeated acquisitions", async () => {
   const signal = new (class extends ScheduleController {
       protected override get shouldYield() { return false; }
       protected override bump() {}
@@ -15,7 +15,7 @@ test("getSignal preserves the supplied signal across repeated acquisitions", asy
     return first;
   });
   assert.equal(work().aborted, false);
-  assert.equal(await async(work.schedulable(), { signal }), signal);
+  assert.notEqual(await async(work.schedulable(), { signal }), signal);
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(async(work.schedulable(), { signal: controller.signal }), { name: "AbortError" });
@@ -138,19 +138,19 @@ test("iterator acquisition failures release the synchronous run's signal", () =>
 test("getSignal forwards abort event subscriptions to the supplied AbortSignal", async () => {
   const controller = new AbortController();
   const scheduled = new ScheduleController({ signal: controller.signal });
-  const work = makeSchedulable(function* () {
-    return yield* getSignal;
-  });
-  const signal = await async(work.schedulable(), { signal: scheduled.signal });
   let calls = 0;
-  const listener = () => { calls++; };
-  const removed = () => assert.fail("removed listener must not run");
-  signal.addEventListener("abort", listener, { once: true });
-  signal.addEventListener("abort", removed);
-  signal.removeEventListener("abort", removed);
-  controller.abort();
-  assert.equal(calls, 1);
-  assert.equal(signal.aborted, true);
+  const work = makeSchedulable(function* () {
+    const signal = yield* getSignal;
+    const listener = () => { calls++; };
+    const removed = () => assert.fail("removed listener must not run");
+    signal.addEventListener("abort", listener, { once: true });
+    signal.addEventListener("abort", removed);
+    signal.removeEventListener("abort", removed);
+    controller.abort();
+    assert.equal(calls, 1);
+    assert.equal(signal.aborted, true);
+  });
+  await assert.rejects(async(work.schedulable(), { signal: scheduled.signal }), { name: "AbortError" });
 });
 
 test("getSignal works inside sync and async scheduler execution", async () => {

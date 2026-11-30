@@ -1,8 +1,32 @@
 import type { SchedulableIterable, ScheduleSignal } from "./types.ts";
-import { getSchedulableImplementation } from "./internal.ts";
+import {
+  disposeAbortSubscriptions,
+  getSchedulableImplementation,
+  subscribeToAbort,
+} from "./internal.ts";
 import { isSchedulableFunction } from "./isSchedulableFunction.ts";
 
-let syncSignal: ScheduleSignal;
+class SyncRun {
+  private readonly controller = new AbortController();
+  readonly signal: ScheduleSignal = Object.assign(this.controller.signal, {
+    shouldYield: false,
+    bump() {},
+    schedule() {},
+  });
+  aborted = false;
+
+  abort(reason?: unknown) {
+    if (this.aborted) return;
+    const signal = this.signal;
+    this.aborted = true;
+    Object.defineProperty(signal, "shouldYield", {
+      get: () => signal.throwIfAborted(),
+    });
+    this.controller.abort(reason);
+  }
+}
+
+let activeRun: SyncRun | undefined;
 
 export function sync<T, EmittedValue = never>(
   iterable: SchedulableIterable<T, EmittedValue>,
@@ -15,68 +39,85 @@ export function executeIterableSync<T, EmittedValue = never>(
   iterable: SchedulableIterable<T, EmittedValue>,
   onValue?: (value: EmittedValue) => void,
 ): T {
-  const initialSignal = syncSignal;
-  if (!syncSignal) {
-    syncSignal = Object.assign(new AbortController().signal, {
-      shouldYield: false,
-      bump() {},
-      schedule() {},
-    });
-  }
+  if (activeRun) return drive(iterable, activeRun, onValue);
+  const run = new SyncRun();
+  activeRun = run;
   try {
-    const iterator = iterable[Symbol.iterator]();
-    let nextArg: unknown;
-    let throwing = false;
-    do {
-      const result = throwing
-        ? iterator.throw(nextArg)
-        : iterator.next(nextArg);
-      throwing = false;
-      nextArg = undefined;
-      if (result.done) {
-        return result.value;
-      }
-      try {
-        switch (result.value.kind) {
-          case "emit": {
-            onValue?.(result.value.value);
-            break;
-          }
-          case "getSignal": {
-            nextArg = syncSignal;
-            break;
-          }
-          case "yield": {
-            // A defined resumption value completes the reusable yield command.
-            nextArg = null;
-            break;
-          }
-          case "execute": {
-            const { fn, args, this: thisArg } = result.value;
-            nextArg = isSchedulableFunction(fn)
-              ? executeIterableSync(
-                  getSchedulableImplementation<EmittedValue>(fn).apply(
-                    thisArg,
-                    args,
-                  ),
-                  onValue,
-                )
-              : fn.apply(thisArg, args);
-            break;
-          }
-          case "syncAware": {
-            const { sync, args, this: thisArg } = result.value;
-            nextArg = sync.apply(thisArg, args);
-            break;
-          }
-        }
-      } catch (error) {
-        nextArg = error;
-        throwing = true;
-      }
-      // eslint-disable-next-line no-constant-condition
-    } while (true);
+    return drive(iterable, run, onValue);
   } finally {
-    syncSignal = initialSignal;
+    activeRun = undefined;
+    disposeAbortSubscriptions(run);
   }
+}
+
+function drive<T, EmittedValue>(
+  iterable: SchedulableIterable<T, EmittedValue>,
+  run: SyncRun,
+  onValue?: (value: EmittedValue) => void,
+): T {
+  const iterator = iterable[Symbol.iterator]();
+  let nextArg: unknown;
+  let throwing = false;
+  do {
+    if (run.aborted) {
+      try {
+        while (!iterator.return(undefined as T).done) {}
+      } finally {
+        run.signal.throwIfAborted();
+      }
+    }
+    const result = throwing
+      ? iterator.throw(nextArg)
+      : iterator.next(nextArg);
+    throwing = false;
+    nextArg = undefined;
+    if (result.done) {
+      return result.value;
+    }
+    try {
+      if (run.aborted) continue;
+      switch (result.value.kind) {
+        case "emit": {
+          onValue?.(result.value.value);
+          break;
+        }
+        case "getSignal": {
+          nextArg = run.signal;
+          break;
+        }
+        case "abortOn": {
+          nextArg = subscribeToAbort(result.value.signal, run);
+          break;
+        }
+        case "yield": {
+          // A defined resumption value completes the reusable yield command.
+          nextArg = null;
+          break;
+        }
+        case "execute": {
+          const { fn, args, this: thisArg } = result.value;
+          nextArg = isSchedulableFunction(fn)
+            ? drive(
+                getSchedulableImplementation<EmittedValue>(fn).apply(
+                  thisArg,
+                  args,
+                ),
+                run,
+                onValue,
+              )
+            : fn.apply(thisArg, args);
+          break;
+        }
+        case "syncAware": {
+          const { sync, args, this: thisArg } = result.value;
+          nextArg = sync.apply(thisArg, args);
+          break;
+        }
+      }
+    } catch (error) {
+      nextArg = error;
+      throwing = true;
+    }
+    // eslint-disable-next-line no-constant-condition
+  } while (true);
 }

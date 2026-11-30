@@ -3,6 +3,8 @@ import test from "node:test";
 import { getEventListeners } from "node:events";
 import {
   makeSchedulable,
+  commands,
+  sync,
   async,
   getSignal,
   yieldNow,
@@ -12,6 +14,129 @@ import {
 } from "../src/index.ts";
 import type { SchedulableIterable } from "../src/index.ts";
 import type { ScheduleSignal } from "../src/types.ts";
+
+test("repeated yields and async operations share one listener until run exit", async (t) => {
+  function* work() {
+    const signal = yield* getSignal;
+    const add = t.mock.method(signal, "addEventListener");
+    const remove = t.mock.method(signal, "removeEventListener");
+    const operation = syncAware({ async: async () => 1 });
+    for (let i = 0; i < 8; i++) {
+      yield* yieldNow;
+      yield* operation();
+    }
+    assert.equal(add.mock.callCount(), 1);
+    assert.equal(remove.mock.callCount(), 0);
+    return remove;
+  }
+  const remove = await async(work(), { startImmediately: true });
+  assert.equal(remove.mock.callCount(), 1);
+});
+
+test("delegated shouldYield throws the local reason during abort dispatch before the first wait", async () => {
+  const parent = new ScheduleController();
+  const source = new AbortController();
+  const reason = new Error("cancel run");
+  let observed: unknown;
+  function* work() {
+    const signal = yield* getSignal;
+    yield* commands.abortOn(source.signal);
+    signal.addEventListener("abort", () => {
+      try { observed = signal.shouldYield; }
+      catch (error) { observed = error; }
+    }, { once: true });
+    source.abort(reason);
+  }
+  await assert.rejects(async(work(), { signal: parent.signal, startImmediately: true }), error => error === reason);
+  assert.equal(observed, reason);
+  assert.equal(parent.signal.aborted, false);
+});
+
+for (const run of [sync, async]) {
+  for (const outcome of ["return", "throw", "cancel"]) {
+    test(`${run.name}: releases undisposed subscriptions on ${outcome}`, async () => {
+      const source = new AbortController();
+      const reason = new Error(outcome);
+      const child = makeSchedulable(function* () {
+        yield* commands.abortOn(source.signal);
+      });
+      let runSignal!: ScheduleSignal;
+      function* work() {
+        runSignal = yield* getSignal;
+        yield* child.schedulable();
+        yield* commands.abortOn(source.signal);
+        assert.equal(getEventListeners(source.signal, "abort").length, 2);
+        if (outcome === "throw") throw reason;
+        if (outcome === "cancel") yield* commands.abortOn(AbortSignal.abort(reason));
+      }
+      if (outcome === "return") await run(work());
+      else await assert.rejects(async () => run(work()), error => error === reason);
+      assert.equal(getEventListeners(source.signal, "abort").length, 0);
+      source.abort();
+      assert.equal(runSignal.aborted, outcome === "cancel");
+    });
+  }
+
+  test(`${run.name}: watch disposal cannot cancel a completed scope`, async () => {
+    const source = new AbortController();
+    function* work() {
+      const signal = yield* getSignal;
+      {
+        using watch = { signal: source.signal, [Symbol.dispose]() { source.abort(); } };
+        using cancellation = yield* commands.abortOn(watch.signal);
+        assert.equal(getEventListeners(source.signal, "abort").length, 1);
+      }
+      assert.equal(source.signal.aborted, true);
+      assert.equal(signal.aborted, false);
+    }
+    await run(work());
+  });
+
+  test(`${run.name}: already-aborted watch closes the generator`, async () => {
+    const reason = new Error("model changed");
+    let closed = false;
+    function* work() {
+      try {
+        using cancellation = yield* commands.abortOn(AbortSignal.abort(reason));
+        assert.fail("resumed after cancellation");
+      } finally {
+        closed = true;
+      }
+    }
+    await assert.rejects(async () => run(work()), error => error === reason);
+    assert.ok(closed);
+  });
+}
+
+test("a nested watch cancels only its own async run", async () => {
+  const parent = new ScheduleController();
+  const watch = new AbortController();
+  const reason = new Error("model changed");
+  const gate = Promise.withResolvers<void>();
+  const wait = syncAware({ async: () => gate.promise });
+  const child = makeSchedulable(function* () {
+    using cancellation = yield* commands.abortOn(watch.signal);
+    yield* wait();
+  });
+  function* work(watched: boolean) {
+    const captured = yield* getSignal;
+    try {
+      if (watched) yield* child.schedulable();
+      else yield* wait();
+    } finally {
+      assert.equal(captured.reason, watched ? reason : undefined);
+    }
+    return captured;
+  }
+  const options = { signal: parent.signal, startImmediately: true };
+  const sibling = async(work(false), options);
+  const pending = async(work(true), options);
+  watch.abort(reason);
+  await assert.rejects(pending, error => error === reason);
+  gate.resolve();
+  assert.equal((await sibling).aborted, false);
+  assert.equal(parent.signal.aborted, false);
+});
 
 for (const signalKind of ["AbortSignal", "ScheduleSignal"] as const) {
   function wrapSignal(signal: AbortSignal): AbortSignal | ScheduleSignal {
