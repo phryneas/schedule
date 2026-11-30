@@ -1,9 +1,8 @@
 import type { SchedulableIterable, ScheduleSignal } from "./types.ts";
 import {
-  disposeAbortSubscriptions,
   getSchedulableImplementation,
   observeRejection,
-  subscribeToAbort,
+  TaskSubscriptions,
 } from "./internal.ts";
 import { isSchedulableFunction } from "./isSchedulableFunction.ts";
 import { SingleCommand } from "./singleCommand.ts";
@@ -48,7 +47,6 @@ export function executeIterableSync<T, EmittedValue = never>(
     return drive(iterable, run, onValue);
   } finally {
     activeRun = undefined;
-    disposeAbortSubscriptions(run);
   }
 }
 
@@ -61,66 +59,72 @@ function drive<T, EmittedValue>(
   const rootCommand = iterator instanceof SingleCommand ? iterator : undefined;
   let nextArg: unknown;
   let throwing = false;
-  do {
-    if (run.aborted) {
-      if (!throwing) observeRejection(nextArg);
+  let subscriptions: TaskSubscriptions | undefined;
+  try {
+    do {
+      if (run.aborted) {
+        if (!throwing) observeRejection(nextArg);
+        try {
+          while (!iterator.return(undefined as T).done) {}
+        } finally {
+          run.signal.throwIfAborted();
+        }
+      }
+      const result = throwing ? iterator.throw(nextArg) : iterator.next(nextArg);
+      throwing = false;
+      nextArg = undefined;
+      if (result.done) {
+        return result.value;
+      }
       try {
-        while (!iterator.return(undefined as T).done) {}
-      } finally {
-        run.signal.throwIfAborted();
+        if (run.aborted) continue;
+        switch (result.value.kind) {
+          case "emit": {
+            onValue?.(result.value.value);
+            break;
+          }
+          case "getSignal": {
+            nextArg = run.signal;
+            break;
+          }
+          case "abortOn": {
+            subscriptions ??= new TaskSubscriptions();
+            nextArg = subscriptions.subscribe(result.value.signal, run);
+            break;
+          }
+          case "yield": {
+            // A defined resumption value completes the reusable yield command.
+            nextArg = null;
+            break;
+          }
+          case "execute": {
+            const { fn, args, this: thisArg } = result.value;
+            nextArg = isSchedulableFunction(fn)
+              ? drive(
+                  getSchedulableImplementation<EmittedValue>(fn).apply(
+                    thisArg,
+                    args,
+                  ),
+                  run,
+                  onValue,
+                )
+              : fn.apply(thisArg, args);
+            if (rootCommand) return rootCommand.next(nextArg as T).value as T;
+            break;
+          }
+          case "syncAware": {
+            const { sync, args, this: thisArg } = result.value;
+            nextArg = sync.apply(thisArg, args);
+            break;
+          }
+        }
+      } catch (error) {
+        nextArg = error;
+        throwing = true;
       }
-    }
-    const result = throwing ? iterator.throw(nextArg) : iterator.next(nextArg);
-    throwing = false;
-    nextArg = undefined;
-    if (result.done) {
-      return result.value;
-    }
-    try {
-      if (run.aborted) continue;
-      switch (result.value.kind) {
-        case "emit": {
-          onValue?.(result.value.value);
-          break;
-        }
-        case "getSignal": {
-          nextArg = run.signal;
-          break;
-        }
-        case "abortOn": {
-          nextArg = subscribeToAbort(result.value.signal, run);
-          break;
-        }
-        case "yield": {
-          // A defined resumption value completes the reusable yield command.
-          nextArg = null;
-          break;
-        }
-        case "execute": {
-          const { fn, args, this: thisArg } = result.value;
-          nextArg = isSchedulableFunction(fn)
-            ? drive(
-                getSchedulableImplementation<EmittedValue>(fn).apply(
-                  thisArg,
-                  args,
-                ),
-                run,
-                onValue,
-              )
-            : fn.apply(thisArg, args);
-          if (rootCommand) return rootCommand.next(nextArg as T).value as T;
-          break;
-        }
-        case "syncAware": {
-          const { sync, args, this: thisArg } = result.value;
-          nextArg = sync.apply(thisArg, args);
-          break;
-        }
-      }
-    } catch (error) {
-      nextArg = error;
-      throwing = true;
-    }
-    // eslint-disable-next-line no-constant-condition
-  } while (true);
+      // eslint-disable-next-line no-constant-condition
+    } while (true);
+  } finally {
+    subscriptions?.dispose();
+  }
 }

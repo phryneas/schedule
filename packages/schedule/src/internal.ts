@@ -17,34 +17,26 @@ export function observeRejection(value: unknown): void {
 }
 
 type AbortTarget = Pick<AbortController, "abort">;
-const abortSubscriptions = new WeakMap<AbortTarget, Set<Disposable>>();
-
-export function subscribeToAbort(signal: AbortSignal, controller: AbortTarget): Disposable {
-  const abort = () => controller.abort(signal.reason);
-  if (signal.aborted) {
-    abort();
-    return { [Symbol.dispose]() {} };
+export class TaskSubscriptions extends Set<Disposable> {
+  subscribe(signal: AbortSignal, controller: AbortTarget): Disposable {
+    const abort = () => controller.abort(signal.reason);
+    if (signal.aborted) {
+      abort();
+      return { [Symbol.dispose]: noop };
+    }
+    const subscription = {
+      [Symbol.dispose]: () => {
+        if (this.delete(subscription)) signal.removeEventListener("abort", abort);
+      },
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    this.add(subscription);
+    return subscription;
   }
-  let subscriptions = abortSubscriptions.get(controller);
-  if (!subscriptions) {
-    subscriptions = new Set();
-    abortSubscriptions.set(controller, subscriptions);
-  }
-  const subscription = {
-    [Symbol.dispose]() {
-      if (subscriptions.delete(subscription)) signal.removeEventListener("abort", abort);
-    },
-  };
-  signal.addEventListener("abort", abort, { once: true });
-  subscriptions.add(subscription);
-  return subscription;
-}
 
-export function disposeAbortSubscriptions(controller: AbortTarget): void {
-  const subscriptions = abortSubscriptions.get(controller);
-  if (!subscriptions) return;
-  for (const subscription of subscriptions) subscription[Symbol.dispose]();
-  abortSubscriptions.delete(controller);
+  dispose(): void {
+    for (const subscription of this) subscription[Symbol.dispose]();
+  }
 }
 
 // Only call after identifying a function created by makeSchedulable.

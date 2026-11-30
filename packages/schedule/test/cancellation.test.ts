@@ -60,13 +60,14 @@ for (const run of [sync, async]) {
       const reason = new Error(outcome);
       const child = makeSchedulable(function* () {
         yield* commands.abortOn(source.signal);
+        assert.equal(getEventListeners(source.signal, "abort").length, 2);
       });
       let runSignal!: ScheduleSignal;
       function* work() {
         runSignal = yield* getSignal;
-        yield* child.schedulable();
         yield* commands.abortOn(source.signal);
-        assert.equal(getEventListeners(source.signal, "abort").length, 2);
+        yield* child.schedulable();
+        assert.equal(getEventListeners(source.signal, "abort").length, 1);
         if (outcome === "throw") throw reason;
         if (outcome === "cancel") yield* commands.abortOn(AbortSignal.abort(reason));
       }
@@ -75,6 +76,40 @@ for (const run of [sync, async]) {
       assert.equal(getEventListeners(source.signal, "abort").length, 0);
       source.abort();
       assert.equal(runSignal.aborted, outcome === "cancel");
+    });
+  }
+
+  for (const outcome of ["return", "throw", "cancel"]) {
+    test(`${run.name}: cleans up child task subscriptions before parent cleanup on ${outcome}`, async () => {
+      const childSource = new AbortController();
+      const parentSource = new AbortController();
+      const reason = new Error(outcome);
+      function* helper() {
+        yield* commands.abortOn(parentSource.signal);
+      }
+      const child = makeSchedulable(function* () {
+        yield* commands.abortOn(childSource.signal);
+        if (outcome === "throw") throw reason;
+        if (outcome === "cancel") {
+          childSource.abort(reason);
+          yield* yieldNow;
+        }
+      });
+      let counts: number[] = [];
+      function* parent() {
+        yield* helper();
+        try {
+          yield* execute(child)();
+        } finally {
+          counts = [childSource, parentSource].map(c => getEventListeners(c.signal, "abort").length);
+        }
+        childSource.abort();
+        return (yield* getSignal).aborted;
+      }
+      if (outcome === "return") assert.equal(await run(parent()), false);
+      else await assert.rejects(async () => run(parent()), error => error === reason);
+      assert.deepEqual(counts, [0, 1]);
+      assert.equal(getEventListeners(parentSource.signal, "abort").length, 0);
     });
   }
 

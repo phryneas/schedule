@@ -47,7 +47,7 @@ The `.schedulable(...args)` shortcut creates a command that defers the underlyin
 function's execution until the scheduler runs it.
 
 Use `commands.abortOn` to cancel the current run and its nested work if an
-external signal aborts within the scope. Each run has its own signal, including when
+external signal aborts while the subscription is active. Each run has its own signal, including when
 multiple async runs use the same parent scheduling signal.
 
 ```ts
@@ -58,8 +58,11 @@ yield* processResource.schedulable(resource);
 
 An already-aborted signal cancels the run immediately. On scope exit,
 `cancellation` unsubscribes before `resource` disposes and aborts its signal.
-If you omit `using`, the scheduler removes the subscription when the run
-completes, throws, or is cancelled.
+If you omit `using`, the subscription lasts until the task that registered it
+returns, throws, or is cancelled. Both `yield* commands.execute(child)(...args)`
+and `yield* child.schedulable(...args)` run a schedulable child as its own task.
+Its subscriptions end before the parent resumes. A plain `yield* helper()`
+shares the calling task and its subscription lifetime.
 
 ## Custom scheduling
 

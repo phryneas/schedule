@@ -1,8 +1,7 @@
 import {
-  disposeAbortSubscriptions,
   getSchedulableImplementation,
   observeRejection,
-  subscribeToAbort,
+  TaskSubscriptions,
 } from "./internal.ts";
 import { isSchedulableFunction } from "./isSchedulableFunction.ts";
 import type { Command } from "./commands.ts";
@@ -17,6 +16,23 @@ interface AsyncOptions<EmittedValue> {
 }
 
 class RunController extends ScheduleController {
+  private taskSubscriptions?: Map<number, TaskSubscriptions>;
+
+  subscribe(signal: AbortSignal, depth: number): Disposable {
+    const tasks = this.taskSubscriptions ??= new Map<number, TaskSubscriptions>();
+    let subscriptions = tasks.get(depth);
+    if (!subscriptions) {
+      subscriptions = new TaskSubscriptions();
+      tasks.set(depth, subscriptions);
+    }
+    return subscriptions.subscribe(signal, this);
+  }
+
+  endTask(depth: number) {
+    this.taskSubscriptions?.get(depth)?.dispose();
+    this.taskSubscriptions?.delete(depth);
+  }
+
   private rejectWait: ((reason: unknown) => void) | undefined;
   private onAbort: (() => void) | undefined;
 
@@ -55,7 +71,9 @@ class RunController extends ScheduleController {
   [Symbol.dispose]() {
     this.rejectWait = undefined;
     if (this.onAbort) this.signal.removeEventListener("abort", this.onAbort);
-    disposeAbortSubscriptions(this);
+    if (this.taskSubscriptions) {
+      for (const subscriptions of this.taskSubscriptions.values()) subscriptions.dispose();
+    }
     this.dispose();
   }
 }
@@ -147,6 +165,7 @@ async function executeIterableAsync<T, EmittedValue>(
     try {
       result = throwing ? iterator.throw(nextArg) : iterator.next(nextArg);
     } catch (error) {
+      controller.endTask(parents.length);
       const parent = parents.pop();
       if (!parent) throw error;
       iterator = parent;
@@ -158,6 +177,7 @@ async function executeIterableAsync<T, EmittedValue>(
     throwing = false;
     nextArg = undefined;
     if (result.done) {
+      controller.endTask(parents.length);
       const parent = parents.pop();
       if (!parent) return result as { value: T };
       iterator = parent;
@@ -188,7 +208,7 @@ async function executeIterableAsync<T, EmittedValue>(
           continue;
         }
         case "abortOn": {
-          nextArg = subscribeToAbort(result.value.signal, controller);
+          nextArg = controller.subscribe(result.value.signal, parents.length);
           continue;
         }
         case "yield": {
@@ -228,11 +248,14 @@ async function executeIterableAsync<T, EmittedValue>(
   } while (true);
 
   function closeAbortedFrames() {
-    for (const frame of [iterator, ...parents.reverse()]) {
+    for (let depth = parents.length; depth >= 0; depth--) {
+      const frame = depth === parents.length ? iterator : parents[depth]!;
       try {
         while (!frame.return(undefined).done) {}
       } catch {
         // Finish closing the other frames even if cleanup throws.
+      } finally {
+        controller.endTask(depth);
       }
     }
     return scheduleSignal.throwIfAborted();
