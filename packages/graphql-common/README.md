@@ -151,5 +151,7 @@ Merging a pointer change stages the tested tarball for that lane.
 To release a patch adjustment for the same upstream version, increment
 `revision` in the same PR. Revisions run from 0 to 99. Upstream `17.0.3`
 starts at `17.0.300` and its first patch adjustment is `17.0.301`.
-Reset the revision to zero when advancing upstream. The published manifest
-depends on the exact workspace scheduler version used by the build.
+Reset the revision to zero when advancing upstream. For a lane with a changed
+release pointer, CI installs the scheduler version in `packages/schedule/package.json`
+from npm and runs the GraphQL checks and tests against it. The tarball depends
+on that exact version. Release the scheduler first if that version is pending.
