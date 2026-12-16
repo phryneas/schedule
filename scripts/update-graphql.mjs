@@ -26,8 +26,20 @@ export async function update(github, repo, major) {
     await git.createRef({ ...repo, ref: `refs/heads/${branch}`, sha: ref.object.sha });
   }
   const { data: existing } = await repos.getContent({ ...repo, ref: branch, path });
-  if (existing.sha === file.sha) {
-    await repos.createOrUpdateFileContents({ ...repo, path, branch, sha: file.sha, message: title,
+  const branchPointer = JSON.parse(Buffer.from(existing.content, "base64"));
+  if (branchPointer.upstreamVersion !== upstreamVersion || branchPointer.revision !== 0) {
+    // Main may have advanced since a previous run created this branch.
+    // Only replace an inherited pointer; other files can contain manual repairs.
+    if (existing.sha !== file.sha) {
+      const { data: comparison } = await repos.compareCommitsWithBasehead({
+        ...repo, basehead: `${ref.object.sha}...${branch}`,
+      });
+      const { data: inherited } = await repos.getContent({ ...repo, ref: comparison.merge_base_commit.sha, path });
+      if (existing.sha !== inherited.sha) {
+        throw new Error(`The pointer in ${branch} has independent edits. Review ${path} before retrying.`);
+      }
+    }
+    await repos.createOrUpdateFileContents({ ...repo, path, branch, sha: existing.sha, message: title,
       content: Buffer.from(JSON.stringify(pointer, null, 2) + "\n").toString("base64") });
   }
   await pulls.create({ ...repo, base, head: branch, title,
