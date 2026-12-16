@@ -107,13 +107,18 @@ export function run(fn: (this: { value: number }) => number, receiver: { value: 
   const signal = new (class extends ScheduleController {
     protected override get shouldYield() { return false; }
   })().signal;
+  let runSignal: typeof signal;
   const callback = makeSchedulable(function* (this: { value: number }) {
-    assert.equal(yield* commands.getSignal, signal);
+    assert.equal(yield* commands.getSignal, runSignal);
     yield* commands.yieldNow;
     return this.value;
   });
   let finished = false;
-  const pending = scheduled(run.schedulable(callback, { value: 42 }), { signal }).then((value: unknown) => { finished = true; return value; });
+  const invoke = makeSchedulable(function* () {
+    runSignal = yield* commands.getSignal;
+    return yield* run.schedulable(callback, { value: 42 });
+  });
+  const pending = scheduled(invoke.schedulable(), { signal }).then((value: unknown) => { finished = true; return value; });
   await Promise.resolve();
   assert.equal(finished, false);
   assert.equal(await pending, 42);

@@ -1,0 +1,81 @@
+name: Release scheduled GraphQL
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - packages/graphql-16/release.json
+      - packages/graphql-17/release.json
+permissions:
+  contents: read
+jobs:
+  lanes:
+    runs-on: ubuntu-latest
+    outputs:
+      majors: ${{ steps.select.outputs.majors }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - id: select
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          majors='[]'
+          for major in 16 17; do
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]] || ! git diff --quiet "$BASE" HEAD -- "packages/graphql-$major/release.json"; then
+              majors=$(jq -c --argjson major "$major" '. + [$major]' <<< "$majors")
+            fi
+          done
+          echo "majors=$majors" >> "$GITHUB_OUTPUT"
+  build:
+    needs: lanes
+    if: needs.lanes.outputs.majors != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        major: ${{ fromJSON(needs.lanes.outputs.majors) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Check release pointer
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/check-graphql-release.mjs "${{ matrix.major }}" "$BASE"
+      - run: npm run build -w @phryneas/schedule -w @phryneas/schedule-codemod -w @phryneas/scheduled-graphql-${{ matrix.major }}
+      - run: npm pack ./packages/graphql-${{ matrix.major }}/dist
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: graphql-${{ matrix.major }}
+          path: phryneas-scheduled-graphql-${{ matrix.major }}-*.tgz
+          if-no-files-found: error
+  stage:
+    needs: [lanes, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        major: ${{ fromJSON(needs.lanes.outputs.majors) }}
+    steps:
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global npm@11.15.0
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: graphql-${{ matrix.major }}
+      - run: npm stage publish ./phryneas-scheduled-graphql-${{ matrix.major }}-*.tgz --access public

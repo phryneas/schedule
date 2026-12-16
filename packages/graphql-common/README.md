@@ -115,7 +115,8 @@ save your patch, remove `orig`, and clone again with the desired branch or tag.
 The shared `packages/graphql-common` workspace is private and is not published.
 
 `packages/graphql-16` and `packages/graphql-17` are private build workspaces.
-Their `prebuild` scripts prepare the latest stable release in their own ignored
+Their `prebuild` scripts prepare the stable release pinned in each lane's
+`release.json` in their own ignored
 `.tmp` directories; their `build` scripts check types, run runtime tests, and
 produce complete npm packages in `dist`. Publish those `dist` directories, not
 the private workspace manifests. The upstream package exports are preserved.
@@ -131,10 +132,24 @@ The manual scripts still use `packages/graphql-common/orig`, `patched`, and `tra
 default. `GRAPHQL_WORK_DIR` selects another working directory; the workspace
 builds use this to leave manual checkouts untouched.
 
-On each push, `preview.yml` also builds the latest stable npm release of GraphQL
+On each push, `preview.yml` also builds the pinned releases of GraphQL
 16 and 17 using these lanes. Both must pass TypeScript checks and runtime tests
 before publishing. The GraphQL packages and workspace packages are published
 together, so each GraphQL preview depends on the scheduler from the same commit.
 The built previews are named `@phryneas/scheduled-graphql-16` and
 `@phryneas/scheduled-graphql-17` to distinguish the two majors.
 The workflow summary records the upstream versions used.
+
+## Releasing to npm
+
+Each GraphQL lane has its own `release.json`. The daily upstream check opens
+a PR for the latest stable npm release on each major. Fix patch conflicts on
+that PR. The check leaves an open lane PR alone, including any manual repairs.
+PR CI applies the patches, transforms the sources, builds and tests the result.
+Merging a pointer change stages the tested tarball for that lane.
+
+To release a patch adjustment for the same upstream version, increment
+`revision` in the same PR. Revisions run from 0 to 99. Upstream `17.0.3`
+starts at `17.0.300` and its first patch adjustment is `17.0.301`.
+Reset the revision to zero when advancing upstream. The published manifest
+depends on the exact workspace scheduler version used by the build.

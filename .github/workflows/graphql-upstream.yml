@@ -1,0 +1,30 @@
+name: Check upstream GraphQL releases
+on:
+  schedule:
+    - cron: '27 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: graphql-upstream
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [16, 17]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - uses: actions/github-script@v9.0.0
+        with:
+          github-token: ${{ secrets.GRAPHQL_UPDATE_TOKEN }}
+          script: |
+            const { update } = await import(process.env.GITHUB_WORKSPACE + '/scripts/update-graphql.mjs');
+            await update(github, context.repo, ${{ matrix.major }});

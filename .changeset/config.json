@@ -1,0 +1,15 @@
+{
+  "changelog": "@changesets/cli/changelog",
+  "commit": false,
+  "fixed": [],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "stagedPublishing": true,
+  "ignore": [
+    "@phryneas/scheduled-graphql-common",
+    "@phryneas/scheduled-graphql-16",
+    "@phryneas/scheduled-graphql-17"
+  ]
+}
