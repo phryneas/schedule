@@ -8,11 +8,15 @@
   "author": "Lenz Weber-Tronic",
   "type": "module",
   "scripts": {
+    "changeset": "changeset",
+    "changeset-version": "changeset version && npm install --package-lock-only --ignore-scripts",
+    "changeset-publish": "changeset publish --stage",
     "test": "npm run test --workspaces --if-present && node --test test/*.test.ts",
     "test:types": "npm run test:types --workspaces --if-present",
     "build": "npm run build -w @phryneas/schedule -w @phryneas/schedule-codemod && npm run build -w @phryneas/scheduled-graphql-16 -w @phryneas/scheduled-graphql-17"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.2.0",
     "@types/node": "^24.0.0",
     "pkg-pr-new": "0.0.91",
     "prettier": "3.8.1",
