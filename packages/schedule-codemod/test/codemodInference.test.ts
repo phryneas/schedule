@@ -166,6 +166,7 @@ export function mutualB(n: number) {
 
 test("cached commands follow transformed declarations across files, with dynamic fallbacks", async t => {
   const root = resolve("../..");
+  await mkdir(join(root, ".tmp"), { recursive: true });
   const directory = await mkdtemp(join(root, ".tmp/commands-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const source = join(directory, "source");

@@ -9,6 +9,7 @@ import { async as scheduled, commands, makeSchedulable } from "../../schedule/sr
 
 test("opt-in map and some loops preserve results, short circuiting, and lexical this", async t => {
   const root = resolve("../..");
+  await mkdir(join(root, ".tmp"), { recursive: true });
   const directory = await mkdtemp(join(root, ".tmp/array-loops-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const source = join(directory, "source");
