@@ -4,7 +4,8 @@ on:
     - cron: '27 6 * * *'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 concurrency: graphql-upstream
 jobs:
   check:
@@ -24,7 +25,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - uses: actions/github-script@v9.0.0
         with:
-          github-token: ${{ secrets.GRAPHQL_UPDATE_TOKEN }}
+          github-token: ${{ secrets.GRAPHQL_UPDATE_TOKEN || github.token }}
           script: |
             const { update } = await import(process.env.GITHUB_WORKSPACE + '/scripts/update-graphql.mjs');
             await update(github, context.repo, ${{ matrix.major }});

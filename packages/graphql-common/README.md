@@ -148,6 +148,12 @@ that PR. The check leaves an open lane PR alone, including any manual repairs.
 PR CI applies the patches, transforms the sources, builds and tests the result.
 Merging a pointer change stages the tested tarball for that lane.
 
+The upstream check uses `GRAPHQL_UPDATE_TOKEN` if configured, otherwise the
+repository's `GITHUB_TOKEN`. Allow GitHub Actions to create pull requests in the
+repository settings. PR workflows created with `GITHUB_TOKEN` require approval
+by a user with write access; configure a suitably scoped personal access token or
+GitHub App token as `GRAPHQL_UPDATE_TOKEN` to run them without that approval.
+
 To release a patch adjustment for the same upstream version, increment
 `revision` in the same PR. Revisions run from 0 to 99. Upstream `17.0.3`
 starts at `17.0.300` and its first patch adjustment is `17.0.301`.
